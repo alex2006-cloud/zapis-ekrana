@@ -21,12 +21,13 @@ namespace ZapisEkrana
         readonly object _logGate = new object();
         volatile bool _sawFrame;
 
-        public string Start(AppSettings settings, out string warning)
+        public string Start(AppSettings settings, bool audioOnly, out string warning)
         {
             warning = null;
             Warning = null;
             ErrorLog = null;
             _log.Length = 0;
+            _sawFrame = false;
 
             if (!File.Exists(AppPaths.FfmpegFile))
                 return "Не найден ffmpeg.exe рядом с программой.";
@@ -38,11 +39,11 @@ namespace ZapisEkrana
             var monitors = Monitors.All();
             bool fallback;
             MonitorInfo monitor = Monitors.Pick(monitors, settings.MonitorDevice, out fallback);
-            if (monitor == null)
+            if (monitor == null && !audioOnly)
                 return "Не удалось начать запись.";
 
             string folder = AppPaths.EffectiveFolder(settings);
-            OutputFile = NextFile(folder);
+            OutputFile = NextFile(folder, audioOnly ? ".m4a" : ".mp4");
 
             bool noMic = settings.MicChosen && string.IsNullOrEmpty(settings.MicrophoneId);
             bool useDefault = !settings.MicChosen;
@@ -62,7 +63,9 @@ namespace ZapisEkrana
 
             var psi = new ProcessStartInfo();
             psi.FileName = AppPaths.FfmpegFile;
-            psi.Arguments = BuildArgs(monitor, pipeName, OutputFile, settings);
+            psi.Arguments = audioOnly
+                ? BuildAudioArgs(pipeName, OutputFile)
+                : BuildArgs(monitor, pipeName, OutputFile, settings);
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.RedirectStandardError = true;
@@ -121,7 +124,7 @@ namespace ZapisEkrana
             if (_process.HasExited || !_sawFrame)
                 return Fail("Не удалось начать запись.");
 
-            if (fallback)
+            if (fallback && !audioOnly)
                 warning = "Выбранный экран недоступен. Записываю основной.";
             if (!string.IsNullOrEmpty(_audio.Warning))
                 warning = warning == null ? _audio.Warning : warning + " " + _audio.Warning;
@@ -267,17 +270,27 @@ namespace ZapisEkrana
             }
         }
 
-        static string NextFile(string folder)
+        static string NextFile(string folder, string extension)
         {
             string stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
-            string path = Path.Combine(folder, stamp + ".mp4");
+            string path = Path.Combine(folder, stamp + extension);
             int n = 2;
             while (File.Exists(path))
             {
-                path = Path.Combine(folder, stamp + "_" + n.ToString(CultureInfo.InvariantCulture) + ".mp4");
+                path = Path.Combine(folder, stamp + "_" + n.ToString(CultureInfo.InvariantCulture) + extension);
                 n++;
             }
             return path;
+        }
+
+        static string BuildAudioArgs(string pipeName, string output)
+        {
+            string pipe = @"\\.\pipe\" + pipeName;
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "-hide_banner -y -thread_queue_size 1024 -f s16le -ar 48000 -ac 2 -i {0} -c:a aac -b:a 128k -ar 48000 -ac 2 -movflags +faststart {1}",
+                Quote(pipe),
+                Quote(output));
         }
 
         static string BuildArgs(MonitorInfo monitor, string pipeName, string output, AppSettings settings)
@@ -345,7 +358,8 @@ namespace ZapisEkrana
         {
             if (e.Data == null)
                 return;
-            if (e.Data.IndexOf("frame=", StringComparison.Ordinal) >= 0)
+            if (e.Data.IndexOf("frame=", StringComparison.Ordinal) >= 0
+                || e.Data.IndexOf("size=", StringComparison.Ordinal) >= 0)
             {
                 _sawFrame = true;
                 return;

@@ -55,6 +55,7 @@ namespace ZapisEkrana
         readonly Label _state = new Label();
         readonly Label _timer = new Label();
         readonly Button _record = new Button();
+        readonly Button _audio = new Button();
         readonly Button _settingsButton = new Button();
         readonly Label _message = new Label();
         readonly ListBox _recent = new ListBox();
@@ -64,6 +65,7 @@ namespace ZapisEkrana
         Phase _phase;
         bool _closeAfter;
         DateTime _started;
+        bool _audioOnly;
 
         public MainForm()
         {
@@ -72,41 +74,47 @@ namespace ZapisEkrana
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = true;
-            ClientSize = new Size(400, 318);
+            ClientSize = new Size(468, 318);
             Font = new Font("Segoe UI", 10f);
             Theme.StyleForm(this);
 
             _dot.Bounds = new Rectangle(18, 18, 16, 16);
-            _state.Bounds = new Rectangle(42, 14, 340, 24);
+            _state.Bounds = new Rectangle(42, 14, 410, 24);
             _state.Text = "Готово";
             _state.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
             _state.ForeColor = Theme.Ink;
-            _timer.Bounds = new Rectangle(42, 40, 340, 32);
+            _timer.Bounds = new Rectangle(42, 40, 410, 32);
             _timer.Text = "00:00:00";
             _timer.Font = new Font("Segoe UI", 16f, FontStyle.Bold);
             _timer.ForeColor = Theme.Ink;
 
-            _record.Bounds = new Rectangle(18, 84, 210, 40);
+            _record.Bounds = new Rectangle(16, 84, 168, 40);
             _record.Text = "Захват экрана";
-            _record.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+            _record.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
             _record.Click += OnRecordClick;
             Theme.AccentButton(_record);
 
-            _settingsButton.Bounds = new Rectangle(240, 84, 142, 40);
+            _audio.Bounds = new Rectangle(192, 88, 140, 32);
+            _audio.Text = "Запись аудио";
+            _audio.Font = new Font("Segoe UI", 9f);
+            _audio.Click += OnAudioClick;
+            Theme.QuietButton(_audio);
+
+            _settingsButton.Bounds = new Rectangle(340, 84, 112, 40);
             _settingsButton.Text = "Настройки";
             _settingsButton.Click += OnSettingsClick;
             Theme.QuietButton(_settingsButton);
 
-            _message.Bounds = new Rectangle(18, 130, 364, 36);
+            _message.Bounds = new Rectangle(16, 130, 436, 36);
             _message.ForeColor = Theme.Note;
             _message.Text = "";
 
             var recentLabel = new Label();
-            recentLabel.Bounds = new Rectangle(18, 168, 364, 20);
+            recentLabel.Bounds = new Rectangle(16, 168, 436, 20);
             recentLabel.ForeColor = Theme.Muted;
             recentLabel.Text = "Последние записи";
 
-            _recent.Bounds = new Rectangle(18, 190, 364, 112);
+            _recent.Bounds = new Rectangle(16, 190, 436, 112);
             _recent.IntegralHeight = false;
             _recent.BorderStyle = BorderStyle.FixedSingle;
             _recent.BackColor = Theme.Card;
@@ -118,6 +126,7 @@ namespace ZapisEkrana
             Controls.Add(_state);
             Controls.Add(_timer);
             Controls.Add(_record);
+            Controls.Add(_audio);
             Controls.Add(_settingsButton);
             Controls.Add(_message);
             Controls.Add(recentLabel);
@@ -137,20 +146,21 @@ namespace ZapisEkrana
             string folder = AppPaths.EffectiveFolder(_settings);
             if (!Directory.Exists(folder))
                 return;
-            string[] files;
+            var files = new List<string>();
             try
             {
-                files = Directory.GetFiles(folder, "*.mp4");
+                files.AddRange(Directory.GetFiles(folder, "*.mp4"));
+                files.AddRange(Directory.GetFiles(folder, "*.m4a"));
             }
             catch
             {
                 return;
             }
-            Array.Sort(files, delegate(string a, string b)
+            files.Sort(delegate(string a, string b)
             {
                 return File.GetLastWriteTime(b).CompareTo(File.GetLastWriteTime(a));
             });
-            int count = files.Length;
+            int count = files.Count;
             if (count > 6)
                 count = 6;
             for (int i = 0; i < count; i++)
@@ -210,17 +220,27 @@ namespace ZapisEkrana
         void OnRecordClick(object sender, EventArgs e)
         {
             if (_phase == Phase.Idle)
-                BeginStart();
-            else if (_phase == Phase.Recording)
+                BeginStart(false);
+            else if (_phase == Phase.Recording && !_audioOnly)
                 BeginStop(false);
         }
 
-        void BeginStart()
+        void OnAudioClick(object sender, EventArgs e)
         {
+            if (_phase == Phase.Idle)
+                BeginStart(true);
+            else if (_phase == Phase.Recording && _audioOnly)
+                BeginStop(false);
+        }
+
+        void BeginStart(bool audioOnly)
+        {
+            _audioOnly = audioOnly;
             _phase = Phase.Starting;
             _message.Text = "";
             _state.Text = "Запуск...";
             _record.Enabled = false;
+            _audio.Enabled = false;
             _settingsButton.Enabled = false;
             var worker = new System.Threading.Thread(StartWorker);
             worker.IsBackground = true;
@@ -234,7 +254,7 @@ namespace ZapisEkrana
             string error;
             try
             {
-                error = recorder.Start(_settings, out warning);
+                error = recorder.Start(_settings, _audioOnly, out warning);
             }
             catch (Exception ex)
             {
@@ -258,9 +278,7 @@ namespace ZapisEkrana
                     _recorder = null;
                     _phase = Phase.Idle;
                     _state.Text = "Готово";
-                    _record.Enabled = true;
                     StyleIdle();
-                    _settingsButton.Enabled = true;
                     _message.Text = error;
                     if (_closeAfter)
                         Close();
@@ -274,14 +292,12 @@ namespace ZapisEkrana
                 _recorder = recorder;
                 _phase = Phase.Recording;
                 _started = DateTime.Now;
-                _state.Text = "Идёт запись";
+                _state.Text = _audioOnly ? "Идёт запись звука" : "Идёт запись";
                 _dot.On = true;
                 _dot.Invalidate();
                 _timer.Text = "00:00:00";
                 _clock.Start();
-                _record.Enabled = true;
-                StyleStop();
-                _settingsButton.Enabled = false;
+                StyleRecording();
                 _message.Text = warning ?? "";
                 if (_closeAfter)
                     BeginStop(true);
@@ -298,6 +314,7 @@ namespace ZapisEkrana
             _closeAfter = thenClose;
             _clock.Stop();
             _record.Enabled = false;
+            _audio.Enabled = false;
             _state.Text = "Сохранение...";
             Recorder recorder = _recorder;
             var worker = new System.Threading.Thread(new System.Threading.ThreadStart(delegate
@@ -324,9 +341,7 @@ namespace ZapisEkrana
             _phase = Phase.Idle;
             _dot.On = false;
             _dot.Invalidate();
-            _record.Enabled = true;
             StyleIdle();
-            _settingsButton.Enabled = true;
             _timer.Text = "00:00:00";
             if (ok && !string.IsNullOrEmpty(path) && File.Exists(path))
             {
@@ -356,10 +371,40 @@ namespace ZapisEkrana
             _record.FlatAppearance.BorderSize = 0;
         }
 
+        void StyleAudioStop()
+        {
+            _audio.Text = "Стоп";
+            _audio.BackColor = Theme.Danger;
+            _audio.ForeColor = Color.White;
+            _audio.FlatAppearance.BorderSize = 0;
+        }
+
+        void StyleRecording()
+        {
+            _settingsButton.Enabled = false;
+            if (_audioOnly)
+            {
+                _record.Enabled = false;
+                _audio.Enabled = true;
+                StyleAudioStop();
+            }
+            else
+            {
+                _audio.Enabled = false;
+                _record.Enabled = true;
+                StyleStop();
+            }
+        }
+
         void StyleIdle()
         {
             _record.Text = "Захват экрана";
             Theme.AccentButton(_record);
+            _record.Enabled = true;
+            _audio.Text = "Запись аудио";
+            Theme.QuietButton(_audio);
+            _audio.Enabled = true;
+            _settingsButton.Enabled = true;
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
